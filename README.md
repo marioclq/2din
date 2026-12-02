@@ -54,6 +54,19 @@ Todas con función real; son `button` con `aria-label` y `data-testid="v2d-<id>"
 | SOUND | `toggleMute`; al quitar el silencio restaura el volumen anterior | `MUTE` en el centro del arco |
 | SEEK − / + | `back` / `next` | — |
 
+## Tamaño
+
+Toda la carátula escala con una sola variable en `Themes\VFD2DIN\user.css`:
+
+```css
+--v2d-s: 1.45; /* faceplate scale; 1 = original size */
+```
+
+Con `1.45` la franja mide unos 250 px de alto, las etiquetas 13 px, el título 20 px, el tiempo 49 px y las teclas 29 px
+(objetivo táctil ≥ 24 px). Medido sin desbordes a 1200, 1536 y 2306 px CSS de ancho de ventana; por debajo de unos
+1000 px CSS conviene bajar el valor. Tras cambiarlo: `.\scripts\dev-sync.ps1` (instalación con `-DebugPort`) o
+`.\scripts\install.ps1`.
+
 ## Decisiones de diseño
 
 - **Solo datos reales.** El arco, los medidores y el tiempo salen de `Spicetify.getAudioData(uri)` y del reproductor.
