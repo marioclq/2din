@@ -1,0 +1,801 @@
+// vfd2din.js - VFD 2DIN faceplate for Spicetify.
+// Pure logic first (exported for node --test), then the Spicetify runtime.
+(function () {
+  "use strict";
+
+  // ==== PURE LOGIC ====
+  const NOTES = 12;
+  const RINGS = 7;
+  const METER_SEGS = 10;
+  const PROGRESS_TICKS = 48;
+  const BOOT_MS = 2400;
+  const OFF_MS = 600;
+  const MODES = ["TITLE", "ARTIST", "ALBUM"];
+
+  function clamp01(v) {
+    return Math.min(1, Math.max(0, v));
+  }
+
+  function formatClock(ms) {
+    if (!Number.isFinite(ms) || ms < 0) throw new RangeError(`formatClock: invalid ms=${ms}`);
+    const total = Math.floor(ms / 1000);
+    return `${Math.floor(total / 60)}.${String(total % 60).padStart(2, "0")}`;
+  }
+
+  // Spicetify returns a Date.now()-sized progress for Liked Songs; callers show "-.--" when invalid.
+  function playbackTimes(progMs, durMs) {
+    const valid = Number.isFinite(progMs) && Number.isFinite(durMs) && durMs > 0 && progMs >= 0 && progMs <= durMs + 2000;
+    return { valid, progMs: valid ? Math.min(progMs, durMs) : progMs, durMs };
+  }
+
+  function findIndexAt(list, tSec) {
+    if (!Array.isArray(list) || list.length === 0) throw new RangeError(`findIndexAt: empty list (t=${tSec})`);
+    if (!Number.isFinite(tSec)) throw new RangeError(`findIndexAt: invalid t=${tSec}`);
+    let lo = 0;
+    let hi = list.length - 1;
+    let ans = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].start <= tSec) {
+        ans = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans;
+  }
+
+  function loudGain(db) {
+    if (!Number.isFinite(db)) throw new TypeError(`loudGain: invalid loudness=${db}`);
+    return clamp01((db + 60) / 60);
+  }
+
+  // pitches is a 12-class chroma vector (C..B), not frequency bands.
+  function arcLevels(segment, rings = RINGS) {
+    if (!segment || !Array.isArray(segment.pitches) || segment.pitches.length !== NOTES) {
+      throw new TypeError(`arcLevels: segment needs ${NOTES} pitches: ${JSON.stringify(segment)}`);
+    }
+    if (!Number.isFinite(segment.loudness_max)) {
+      throw new TypeError(`arcLevels: invalid loudness_max in ${JSON.stringify(segment)}`);
+    }
+    const g = loudGain(segment.loudness_max);
+    return segment.pitches.map((p) => {
+      if (!Number.isFinite(p)) throw new TypeError(`arcLevels: invalid pitch ${p} in ${JSON.stringify(segment.pitches)}`);
+      return Math.round(clamp01(p) * g * rings);
+    });
+  }
+
+  function decay(prev, target, k) {
+    return Math.max(target, prev * k);
+  }
+
+  function meterSegs(v01, segs = METER_SEGS) {
+    return Math.round(clamp01(v01) * segs);
+  }
+
+  function loudMeter(db) {
+    return { segs: meterSegs(loudGain(db)), text: String(Math.round(db)) };
+  }
+
+  function barBeat(beats, bars, tSec) {
+    const barIdx = findIndexAt(bars, tSec);
+    const beatIdx = findIndexAt(beats, tSec);
+    if (barIdx < 0 || beatIdx < 0) return { bar: 0, beat: 0, barIdx, beatIdx };
+    const barStart = bars[barIdx].start - 0.05;
+    if (beats[beatIdx].start < barStart) return { bar: barIdx + 1, beat: 0, barIdx, beatIdx };
+    let first = beatIdx;
+    while (first > 0 && beats[first - 1].start >= barStart) first--;
+    return { bar: barIdx + 1, beat: beatIdx - first + 1, barIdx, beatIdx };
+  }
+
+  const COLLECTION = /:collection(:|$)/;
+
+  function sourceLabel(uri, isLocal) {
+    if (isLocal) return "LO";
+    if (typeof uri !== "string" || !uri.startsWith("spotify:")) return "--";
+    if (COLLECTION.test(uri)) return "LK";
+    const map = { playlist: "PL", album: "AL", artist: "AR", show: "PC", episode: "PC" };
+    return map[uri.split(":")[1]] || "--";
+  }
+
+  function contextPath(uri) {
+    if (typeof uri !== "string") return null;
+    if (COLLECTION.test(uri)) return "/collection/tracks";
+    const m = /^spotify:(playlist|album|artist|show):([A-Za-z0-9]+)$/.exec(uri);
+    return m ? `/${m[1]}/${m[2]}` : null;
+  }
+
+  function modeText(mode, item) {
+    if (!item) return "NO DISC";
+    let text;
+    switch (mode) {
+      case 0: text = item.name; break;
+      case 1: text = (item.artists || []).map((a) => a.name).join(", "); break;
+      case 2: text = item.album && item.album.name; break;
+      default: throw new RangeError(`modeText: unknown mode=${mode}`);
+    }
+    return text ? String(text) : "--";
+  }
+
+  function trackNumber(index) {
+    return index && Number.isInteger(index.itemIndex) && index.itemIndex >= 0 ? String(index.itemIndex + 1) : "--";
+  }
+
+  function volumeText(vol, muted) {
+    if (!Number.isFinite(vol) || vol < 0 || vol > 1.0001) throw new RangeError(`volumeText: invalid vol=${vol}`);
+    return muted ? "MUTE" : `VOL ${Math.round(vol * 100)}`;
+  }
+
+  function progressTicks(progMs, durMs, ticks = PROGRESS_TICKS) {
+    const t = playbackTimes(progMs, durMs);
+    if (!t.valid) throw new RangeError(`progressTicks: invalid progMs=${progMs} durMs=${durMs}`);
+    return Math.floor((t.progMs / t.durMs) * ticks);
+  }
+
+  function standbyClock(date) {
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  }
+
+  // Power-on as seen on the unit: 150 ms all-segment self-test, dark, then rings light centre-out (1500-2300 ms).
+  function bootRings(elapsedMs, rings = RINGS) {
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) throw new RangeError(`bootRings: invalid elapsedMs=${elapsedMs}`);
+    if (elapsedMs >= BOOT_MS) return null;
+    if (elapsedMs < 150) return rings;
+    if (elapsedMs < 1500) return 0;
+    return Math.min(rings, Math.floor(((elapsedMs - 1500) / 800) * (rings + 1)));
+  }
+
+  function offRings(elapsedMs, rings = RINGS) {
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) throw new RangeError(`offRings: invalid elapsedMs=${elapsedMs}`);
+    return Math.max(0, rings - Math.floor((elapsedMs / OFF_MS) * (rings + 1)));
+  }
+
+  const api = {
+    NOTES, RINGS, METER_SEGS, PROGRESS_TICKS, BOOT_MS, OFF_MS, MODES,
+    clamp01, formatClock, playbackTimes, findIndexAt, loudGain, arcLevels, decay, meterSegs, loudMeter,
+    barBeat, sourceLabel, contextPath, modeText, trackNumber, volumeText, progressTicks, standbyClock,
+    bootRings, offRings,
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+
+  // ==== SPICETIFY RUNTIME ====
+  if (typeof Spicetify === "undefined") return;
+  const root = document.documentElement;
+  root.dataset.v2d = "loaded";
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const VOL_STEP = 0.05;
+  const SEAT_SVG =
+    '<svg viewBox="0 0 40 22" width="40" height="22" aria-hidden="true"><path d="M6 20V8q0-5 5-5t5 5v12M24 20V8q0-5 5-5t5 5v12M3 14h16M21 14h16" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+
+  const state = {
+    analysis: null, analysisUri: null, noData: false,
+    levels: new Float32Array(NOTES), peaks: new Float32Array(NOTES),
+    beatPulse: 0, barPulse: 0, lastBeatIdx: -1, lastBarIdx: -1,
+    sa: true, dim: false, angle: false, off: false, mode: 0, remaining: false,
+    uri: undefined, vol: null, preMuteVol: null, warnedUri: null, rollY: 0, lastTicks: -1,
+    booting: false, bootStart: -1, offStart: -1, rafId: 0, lastDraw: 0, animating: false,
+    timers: { type: 0, blink: 0, flash: 0, msg: 0, boot: [] },
+  };
+
+  // -- dom --
+  async function waitFor(fn, label, timeoutMs = 20000) {
+    const t0 = Date.now();
+    let lastErr = null;
+    while (Date.now() - t0 < timeoutMs) {
+      try {
+        const v = fn();
+        if (v) return v;
+      } catch (e) {
+        lastErr = e; // Spotify internals throw while booting; keep polling, report the last one on timeout.
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error(`vfd2din: timed out waiting for ${label}${lastErr ? `: ${lastErr.message}` : ""}`);
+  }
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  function key(id, label, aria, extra) {
+    const b = el("button", extra ? `v2d-key ${extra}` : "v2d-key", label);
+    b.type = "button";
+    b.setAttribute("aria-label", aria);
+    b.setAttribute("data-testid", `v2d-${id}`);
+    return b;
+  }
+
+  function clearTextTimers() {
+    clearTimeout(state.timers.blink);
+    clearInterval(state.timers.type);
+    clearTimeout(state.timers.msg);
+  }
+
+  function setText(n, s) {
+    if (n.textContent !== s) n.textContent = s;
+  }
+
+  function pressed(b, v) {
+    b.setAttribute("aria-pressed", v ? "true" : "false");
+  }
+
+  function buildFace() {
+    const ui = {};
+    const face = el("div", "v2d-face");
+    face.setAttribute("role", "group");
+    face.setAttribute("aria-label", "VFD 2DIN player");
+
+    const colL = el("div", "v2d-col v2d-col-l");
+    ui.dspl = key("dspl", "DSPL", "Dim display");
+    ui.rep = key("rep", "", "Repeat", "v2d-key-blank");
+    ui.shuf = key("shuf", "", "Shuffle", "v2d-key-blank");
+    ui.like = key("like", "", "Like", "v2d-key-blank");
+    for (const b of [ui.rep, ui.shuf, ui.like]) b.append(el("span", "v2d-led"));
+    ui.sa = key("sa", "SA", "Spectrum analyzer");
+    colL.append(ui.dspl, ui.rep, ui.shuf, ui.like, ui.sa);
+
+    const screen = el("div", "v2d-screen");
+    ui.glass = el("div", "v2d-glass");
+    const modes = el("div", "v2d-modes");
+    ui.boxRep = el("div", "v2d-box", "REP");
+    ui.boxShuf = el("div", "v2d-box", "SHUF");
+    ui.boxLike = el("div", "v2d-box", "LIKE");
+    const seat = el("div", "v2d-seat");
+    seat.innerHTML = SEAT_SVG; // constant markup, no external data
+    seat.append(el("span", "v2d-seat-lbl", "POSITION"));
+    modes.append(ui.boxRep, ui.boxShuf, ui.boxLike, seat);
+
+    const center = el("div", "v2d-center");
+    const row = el("div", "v2d-row");
+    ui.src = el("span", "v2d-src", "--");
+    ui.trk = el("span", "v2d-trk", "TRACK --");
+    ui.modeLbl = el("span", "v2d-mode-lbl", MODES[0]);
+    ui.mtx = el("span", "v2d-mtx");
+    ui.mtxText = el("span", "v2d-mtx-text", "");
+    ui.mtx.append(ui.mtxText);
+    row.append(ui.src, ui.trk, ui.modeLbl, ui.mtx);
+    ui.time = el("div", "v2d-time", "-.--");
+    const arcWrap = el("div", "v2d-arcwrap");
+    ui.canvas = el("canvas", "v2d-arc");
+    ui.vol = el("div", "v2d-vol", "VOL --");
+    arcWrap.append(ui.canvas, ui.vol);
+    center.append(row, ui.time, arcWrap);
+
+    const meters = el("div", "v2d-meters");
+    ui.meters = {};
+    for (const k of ["loud", "beat", "bar"]) {
+      const m = el("div", "v2d-meter");
+      m.dataset.k = k;
+      const arc = el("div", "v2d-meter-arc");
+      const val = el("span", "v2d-meter-val", "--");
+      m.append(arc, val, el("span", "v2d-meter-lbl", k.toUpperCase()));
+      meters.append(m);
+      ui.meters[k] = { arc, val, segs: -1 };
+    }
+    ui.standby = el("div", "v2d-standby", "");
+    ui.glass.append(modes, center, meters, ui.standby);
+    screen.append(ui.glass);
+
+    const colR = el("div", "v2d-col v2d-col-r");
+    ui.open = key("open", "OPEN", "Toggle queue");
+    ui.angle = key("angle", "ANGLE", "Tilt display");
+    ui.off = key("off", "OFF", "Power off");
+    colR.append(ui.open, ui.angle, ui.off);
+
+    const bottom = el("div", "v2d-bottom");
+    ui.source = key("source", "SOURCE", "Go to playing source");
+    ui.mode = key("mode", "MODE", "Change display text");
+    ui.ti = key("ti", "TI", "Toggle remaining time");
+    ui.roller = el("div", "v2d-roller");
+    ui.roller.tabIndex = 0;
+    ui.roller.setAttribute("role", "slider");
+    ui.roller.setAttribute("aria-label", "Volume");
+    ui.roller.setAttribute("aria-valuemin", "0");
+    ui.roller.setAttribute("aria-valuemax", "100");
+    ui.roller.setAttribute("data-testid", "v2d-roller");
+    ui.stripes = el("span", "v2d-roller-stripes");
+    ui.roller.append(ui.stripes);
+    ui.sound = key("sound", "SOUND", "Mute");
+    const seek = el("div", "v2d-seek");
+    ui.prev = key("prev", "−", "Previous track");
+    ui.next = key("next", "+", "Next track");
+    seek.append(ui.prev, el("span", "v2d-seek-lbl", "SEEK/AMS"), ui.next);
+    bottom.append(ui.source, ui.mode, ui.ti, ui.roller, ui.sound, seek);
+
+    face.append(colL, screen, colR, bottom);
+    ui.face = face;
+    ui.ctx = ui.canvas.getContext("2d");
+    if (!ui.ctx) throw new Error("vfd2din: canvas 2d context unavailable");
+    return ui;
+  }
+
+  function mount(ui, bar) {
+    bar.classList.add("v2d-mounted");
+    bar.append(ui.face);
+    const cs = getComputedStyle(root);
+    ui.colors = {};
+    for (const name of ["cyan", "blue", "yellow", "peak", "ghost"]) {
+      const v = cs.getPropertyValue(`--v2d-${name}`).trim();
+      if (!v) throw new Error(`vfd2din: CSS variable --v2d-${name} is missing (theme VFD2DIN not applied?)`);
+      ui.colors[name] = v;
+    }
+    sizeCanvas(ui);
+    root.dataset.v2d = "mounted";
+  }
+
+  function sizeCanvas(ui) {
+    const w = ui.canvas.offsetWidth;
+    const h = ui.canvas.offsetHeight;
+    if (!(w > 0 && h > 0)) throw new Error(`vfd2din: canvas has no size w=${w} h=${h}`);
+    ui.dpr = Math.max(1, window.devicePixelRatio);
+    ui.canvas.width = Math.round(w * ui.dpr);
+    ui.canvas.height = Math.round(h * ui.dpr);
+  }
+
+  // -- sync --
+  function refresh(ui) {
+    const P = Spicetify.Player;
+    const d = P.data;
+    const item = d && d.item;
+    const uri = item ? item.uri : null;
+    if (uri !== state.uri) {
+      state.uri = uri;
+      onSongChange(ui);
+    }
+    if (!state.booting) {
+      const t = playbackTimes(P.getProgress(), P.getDuration());
+      if (t.valid) {
+        setText(ui.time, state.remaining ? `-${formatClock(t.durMs - t.progMs)}` : formatClock(t.progMs));
+        const ticks = progressTicks(t.progMs, t.durMs);
+        if (ticks !== state.lastTicks) {
+          state.lastTicks = ticks;
+          kick(ui);
+        }
+      } else {
+        setText(ui.time, "-.--");
+        if (item && state.warnedUri !== uri) {
+          state.warnedUri = uri;
+          console.warn(`vfd2din: invalid progress uri=${uri} progMs=${P.getProgress()} durMs=${P.getDuration()}`);
+        }
+      }
+    }
+    const rep = P.getRepeat();
+    ui.boxRep.classList.toggle("v2d-on", rep > 0);
+    setText(ui.boxRep, rep === 2 ? "RPT1" : "REP");
+    pressed(ui.rep, rep > 0);
+    const sh = P.getShuffle();
+    ui.boxShuf.classList.toggle("v2d-on", !!sh);
+    pressed(ui.shuf, sh);
+    const hr = P.getHeart();
+    ui.boxLike.classList.toggle("v2d-on", !!hr);
+    pressed(ui.like, hr);
+    const vol = P.getVolume();
+    const muted = P.getMute();
+    setText(ui.vol, volumeText(vol, muted));
+    ui.roller.setAttribute("aria-valuenow", String(Math.round(vol * 100)));
+    if (state.vol !== null && Math.abs(vol - state.vol) > 0.001) flashVol(ui);
+    state.vol = vol;
+    setText(ui.src, sourceLabel(d && d.context && d.context.uri, item && item.isLocal));
+    setText(ui.trk, `TRACK ${trackNumber(d && d.index)}`);
+    setText(ui.modeLbl, state.noData ? "NO DATA" : MODES[state.mode]);
+    ui.face.classList.toggle("v2d-playing", P.isPlaying());
+    pressed(ui.dspl, state.dim);
+    pressed(ui.sa, state.sa);
+    pressed(ui.angle, state.angle);
+    pressed(ui.ti, state.remaining);
+    pressed(ui.sound, muted);
+    if (state.off) setText(ui.standby, standbyClock(new Date()));
+  }
+
+  function onSongChange(ui) {
+    state.levels.fill(0);
+    state.peaks.fill(0);
+    state.beatPulse = 0;
+    state.barPulse = 0;
+    state.lastBeatIdx = -1;
+    state.lastBarIdx = -1;
+    loadAnalysis(ui);
+    if (!state.booting) typeText(ui, modeText(state.mode, Spicetify.Player.data && Spicetify.Player.data.item));
+    kick(ui);
+  }
+
+  function typeText(ui, text) {
+    clearTextTimers();
+    ui.mtx.classList.remove("v2d-scroll", "v2d-blink");
+    if (reduced.matches) {
+      setText(ui.mtxText, text);
+      fitMarquee(ui);
+      return;
+    }
+    void ui.mtx.offsetWidth; // restart the blink animation
+    ui.mtx.classList.add("v2d-blink");
+    state.timers.blink = setTimeout(() => {
+      ui.mtx.classList.remove("v2d-blink");
+      const t0 = performance.now();
+      state.timers.type = setInterval(() => {
+        const n = Math.min(text.length, Math.floor((performance.now() - t0) / 30) + 1);
+        setText(ui.mtxText, text.slice(0, n));
+        if (n >= text.length) {
+          clearInterval(state.timers.type);
+          fitMarquee(ui);
+        }
+      }, 30);
+    }, 240);
+  }
+
+  function fitMarquee(ui) {
+    requestAnimationFrame(() => {
+      const text = ui.mtxText.textContent;
+      const over = ui.mtxText.scrollWidth - ui.mtx.clientWidth;
+      if (over <= 0 || reduced.matches || !text.length) {
+        ui.mtx.classList.remove("v2d-scroll");
+        return;
+      }
+      const chW = ui.mtxText.scrollWidth / text.length;
+      const n = Math.ceil(over / chW);
+      ui.mtx.style.setProperty("--v2d-scroll-dist", `${-n * chW}px`);
+      ui.mtx.style.setProperty("--v2d-scroll-n", String(n + 1));
+      ui.mtx.classList.add("v2d-scroll");
+    });
+  }
+
+  function flashVol(ui) {
+    clearTimeout(state.timers.flash);
+    ui.face.classList.add("v2d-volflash");
+    state.timers.flash = setTimeout(() => ui.face.classList.remove("v2d-volflash"), 600);
+  }
+
+  function flashMsg(ui, msg) {
+    clearTextTimers();
+    ui.mtx.classList.remove("v2d-scroll", "v2d-blink");
+    setText(ui.mtxText, msg);
+    state.timers.msg = setTimeout(() => typeText(ui, modeText(state.mode, Spicetify.Player.data && Spicetify.Player.data.item)), 1500);
+  }
+
+  function setVolume(ui, v) {
+    const P = Spicetify.Player;
+    const next = clamp01(v);
+    const dir = Math.sign(next - P.getVolume());
+    P.setVolume(next);
+    state.rollY = (state.rollY + dir * 2 + 6) % 6; // stripes have a 6 px period: seamless
+    ui.stripes.style.setProperty("--v2d-roll", `${state.rollY}px`);
+    refresh(ui);
+  }
+
+  function bindControls(ui) {
+    const P = Spicetify.Player;
+    const History = Spicetify.Platform.History;
+    const on = (b, fn) => b.addEventListener("click", () => {
+      fn();
+      refresh(ui);
+    });
+    on(ui.dspl, () => {
+      state.dim = !state.dim;
+      ui.face.classList.toggle("v2d-dim", state.dim);
+    });
+    on(ui.rep, () => P.toggleRepeat());
+    on(ui.shuf, () => P.toggleShuffle());
+    on(ui.like, () => P.toggleHeart());
+    on(ui.sa, () => {
+      state.sa = !state.sa;
+      ui.face.classList.toggle("v2d-sa-off", !state.sa);
+      kick(ui);
+    });
+    on(ui.open, () => { const q = document.querySelector('[data-testid="control-button-queue"]'); if (!q) throw new Error("vfd2din: native queue button [data-testid=control-button-queue] not found in DOM"); q.click(); });
+    on(ui.angle, () => {
+      state.angle = !state.angle;
+      ui.face.classList.toggle("v2d-angle", state.angle);
+    });
+    on(ui.off, () => powerOff(ui));
+    on(ui.source, () => {
+      const d = P.data;
+      const path = contextPath(d && d.context && d.context.uri);
+      if (path) History.push(path);
+      else flashMsg(ui, "NO SRC");
+    });
+    on(ui.mode, () => {
+      state.mode = (state.mode + 1) % MODES.length;
+      typeText(ui, modeText(state.mode, P.data && P.data.item));
+    });
+    on(ui.ti, () => {
+      state.remaining = !state.remaining;
+    });
+    on(ui.sound, () => { if (!P.getMute()) { state.preMuteVol = P.getVolume(); P.toggleMute(); } else { P.toggleMute(); if (state.preMuteVol !== null) { P.setVolume(state.preMuteVol); state.preMuteVol = null; } } });
+    on(ui.prev, () => P.back());
+    on(ui.next, () => P.next());
+
+    let drag = null;
+    ui.roller.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      drag = { y: e.clientY, v: P.getVolume(), moved: false };
+      ui.roller.setPointerCapture(e.pointerId);
+    });
+    ui.roller.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dy = drag.y - e.clientY;
+      if (Math.abs(dy) > 4) drag.moved = true;
+      if (drag.moved) setVolume(ui, drag.v + dy / 150);
+    });
+    ui.roller.addEventListener("pointerup", () => {
+      if (drag && !drag.moved) P.togglePlay();
+      drag = null;
+      refresh(ui);
+    });
+    ui.roller.addEventListener("pointercancel", () => {
+      drag = null;
+    });
+    ui.roller.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      setVolume(ui, P.getVolume() + (e.deltaY < 0 ? VOL_STEP : -VOL_STEP));
+    }, { passive: false });
+    ui.roller.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") {
+        e.preventDefault();
+        setVolume(ui, P.getVolume() + VOL_STEP);
+      } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        setVolume(ui, P.getVolume() - VOL_STEP);
+      } else if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        P.togglePlay();
+        refresh(ui);
+      }
+    });
+  }
+
+  // -- spectrum --
+  function loadAnalysis(ui) {
+    const item = Spicetify.Player.data && Spicetify.Player.data.item;
+    delete root.dataset.v2dError;
+    state.analysis = null;
+    state.noData = false;
+    ui.face.classList.remove("v2d-nodata");
+    state.analysisUri = item ? item.uri : null;
+    if (!item) return;
+    const uri = item.uri;
+    Spicetify.getAudioData(uri)
+      .then((d) => {
+        if (state.analysisUri !== uri) return;
+        const ok = d && [d.segments, d.beats, d.bars].every((a) => Array.isArray(a) && a.length > 0);
+        if (!ok) throw new Error(`getAudioData incomplete for ${uri}: keys=${JSON.stringify(d && Object.keys(d))}`);
+        state.analysis = { segments: d.segments, beats: d.beats, bars: d.bars };
+        kick(ui);
+      })
+      .catch((err) => {
+        if (state.analysisUri !== uri) return;
+        console.error(`vfd2din: getAudioData failed uri=${uri}`, err);
+        state.noData = true;
+        root.dataset.v2dError = String((err && err.message) || err);
+        ui.face.classList.add("v2d-nodata");
+        refresh(ui);
+        kick(ui);
+      });
+  }
+
+  function setMeter(ui, k, segs, text) {
+    const m = ui.meters[k];
+    if (m.segs !== segs) {
+      m.segs = segs;
+      m.arc.style.setProperty("--v2d-seg", String(segs));
+    }
+    setText(m.val, text);
+  }
+
+  function updateLevels(ui) {
+    const P = Spicetify.Player;
+    const t = playbackTimes(P.getProgress(), P.getDuration());
+    const run = !!state.analysis && t.valid && P.isPlaying() && !state.off && state.sa;
+    let target = null;
+    let loud = null;
+    let bb = null;
+    if (run) {
+      const s = t.progMs / 1000;
+      const segs = state.analysis.segments;
+      const seg = segs[Math.max(0, findIndexAt(segs, s))];
+      target = arcLevels(seg, RINGS);
+      loud = loudMeter(seg.loudness_max);
+      bb = barBeat(state.analysis.beats, state.analysis.bars, s);
+      if (bb.beatIdx !== state.lastBeatIdx) {
+        state.lastBeatIdx = bb.beatIdx;
+        if (bb.beatIdx >= 0) state.beatPulse = 1;
+      }
+      if (bb.barIdx !== state.lastBarIdx) {
+        state.lastBarIdx = bb.barIdx;
+        if (bb.barIdx >= 0) state.barPulse = 1;
+      }
+    }
+    for (let i = 0; i < NOTES; i++) {
+      state.levels[i] = decay(state.levels[i], target ? target[i] : 0, 0.8);
+      state.peaks[i] = decay(state.peaks[i], state.levels[i], 0.94);
+    }
+    state.beatPulse *= 0.86;
+    state.barPulse *= 0.9;
+    setMeter(ui, "loud", loud ? loud.segs : 0, loud ? loud.text : "--");
+    setMeter(ui, "beat", meterSegs(state.beatPulse), bb ? String(bb.beat) : "--");
+    setMeter(ui, "bar", meterSegs(state.barPulse), bb ? String(bb.bar) : "--");
+    return run;
+  }
+
+  function ringColor(ui, r) {
+    if (r < 3) return ui.colors.cyan;
+    if (r < RINGS - 1) return ui.colors.blue;
+    return ui.colors.yellow;
+  }
+
+  function draw(ui, now) {
+    const g = ui.ctx;
+    const dpr = ui.dpr;
+    const W = ui.canvas.width / dpr;
+    const H = ui.canvas.height / dpr;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const cx = W / 2;
+    const cy = H - 2;
+    const rOut = Math.min(H - 10, W / 2 - 10);
+    const r0 = rOut * 0.34;
+    const ringW = (rOut - r0) / RINGS;
+    const sector = Math.PI / NOTES;
+    const gap = 0.04;
+    const boot = state.bootStart >= 0 ? bootRings(Math.max(0, now - state.bootStart), RINGS) : null; // rAF timestamps can precede the performance.now() stamp
+    const cap = state.off ? offRings(Math.max(0, now - state.offStart), RINGS) : RINGS;
+    g.lineWidth = Math.max(1, ringW - 1.5);
+    for (let i = 0; i < NOTES; i++) {
+      const a0 = Math.PI + i * sector + gap / 2;
+      const a1 = a0 + sector - gap;
+      const lvl = boot !== null ? boot : Math.min(cap, Math.round(state.levels[i]));
+      const pk = boot !== null || state.off ? 0 : Math.round(state.peaks[i]);
+      for (let r = 0; r < RINGS; r++) {
+        const lit = r < lvl;
+        const isPeak = !lit && pk > lvl && r === pk - 1;
+        g.strokeStyle = lit ? ringColor(ui, r) : isPeak ? ui.colors.peak : ui.colors.ghost;
+        g.beginPath();
+        g.arc(cx, cy, r0 + ringW * (r + 0.5), a0, a1);
+        g.stroke();
+      }
+    }
+    const P = Spicetify.Player;
+    const t = playbackTimes(P.getProgress(), P.getDuration());
+    const lit = boot !== null ? (boot > 0 ? PROGRESS_TICKS : 0) : t.valid && !state.off ? progressTicks(t.progMs, t.durMs) : 0;
+    const tick = Math.PI / PROGRESS_TICKS;
+    g.lineWidth = 3;
+    for (let i = 0; i < PROGRESS_TICKS; i++) {
+      g.strokeStyle = i < lit ? ui.colors.yellow : ui.colors.ghost;
+      g.beginPath();
+      g.arc(cx, cy, rOut + 5, Math.PI + i * tick + 0.01, Math.PI + (i + 1) * tick - 0.01);
+      g.stroke();
+    }
+  }
+
+  function anyMotion(now) {
+    for (let i = 0; i < NOTES; i++) if (state.levels[i] > 0.05 || state.peaks[i] > 0.05) return true;
+    if (state.beatPulse > 0.05 || state.barPulse > 0.05) return true;
+    if (state.bootStart >= 0 && now - state.bootStart < BOOT_MS) return true;
+    return state.off && now - state.offStart < OFF_MS;
+  }
+
+  function frame(ui, now) {
+    state.rafId = 0;
+    if (document.hidden) return;
+    if (now - state.lastDraw >= (reduced.matches ? 100 : 33)) {
+      state.lastDraw = now;
+      const run = updateLevels(ui);
+      draw(ui, now);
+      state.animating = run || anyMotion(now);
+    }
+    if (state.animating) state.rafId = requestAnimationFrame((n) => frame(ui, n));
+  }
+
+  function kick(ui) {
+    state.animating = true;
+    if (!state.rafId && !document.hidden) state.rafId = requestAnimationFrame((n) => frame(ui, n));
+  }
+
+  // -- power --
+  const BOOT_STEPS = [
+    [150, (f) => f.classList.remove("v2d-selftest")],
+    [450, (f) => f.classList.add("v2d-b-src")],
+    [550, (f) => f.classList.add("v2d-b-box1")],
+    [630, (f) => f.classList.add("v2d-b-box2")],
+    [710, (f) => f.classList.add("v2d-b-box3")],
+    [790, (f) => f.classList.add("v2d-b-seat")],
+    [900, (f) => f.classList.add("v2d-b-trk")],
+    [1000, (f) => f.classList.add("v2d-b-time")],
+    [1500, (f) => f.classList.add("v2d-b-arc")],
+    [2000, (f) => f.classList.add("v2d-b-meters")], // 400 ms sweep ends at BOOT_MS
+  ];
+  const BOOT_CLASSES = ["v2d-booting", "v2d-selftest", "v2d-b-src", "v2d-b-box1", "v2d-b-box2", "v2d-b-box3",
+    "v2d-b-seat", "v2d-b-trk", "v2d-b-time", "v2d-b-arc", "v2d-b-meters"];
+
+  function boot(ui) {
+    clearTextTimers();
+    for (const id of state.timers.boot) clearTimeout(id);
+    state.timers.boot = [];
+    if (reduced.matches) {
+      state.booting = false;
+      state.bootStart = -1;
+      refresh(ui);
+      typeText(ui, modeText(state.mode, Spicetify.Player.data && Spicetify.Player.data.item));
+      return;
+    }
+    const f = ui.face;
+    state.booting = true;
+    state.bootStart = performance.now();
+    f.classList.remove(...BOOT_CLASSES);
+    f.classList.add("v2d-booting", "v2d-selftest");
+    setText(ui.mtxText, "");
+    setText(ui.time, "");
+    for (const [at, fn] of BOOT_STEPS) state.timers.boot.push(setTimeout(() => fn(f), at));
+    ["-", "-.", "-.-", "-.--"].forEach((s, i) => state.timers.boot.push(setTimeout(() => setText(ui.time, s), 1000 + i * 80)));
+    state.timers.boot.push(setTimeout(() => {
+      f.classList.remove(...BOOT_CLASSES);
+      state.booting = false;
+      state.bootStart = -1;
+      refresh(ui);
+      typeText(ui, modeText(state.mode, Spicetify.Player.data && Spicetify.Player.data.item));
+    }, BOOT_MS));
+    kick(ui);
+  }
+
+  function powerOff(ui) {
+    if (state.off) return;
+    clearTextTimers();
+    for (const id of state.timers.boot) clearTimeout(id);
+    ui.face.classList.remove(...BOOT_CLASSES);
+    state.booting = false;
+    state.bootStart = -1;
+    state.off = true;
+    state.offStart = reduced.matches ? performance.now() - OFF_MS : performance.now();
+    ui.face.classList.add("v2d-off");
+    setText(ui.standby, standbyClock(new Date()));
+    if (Spicetify.Player.isPlaying()) Spicetify.Player.pause();
+    kick(ui);
+  }
+
+  function powerOn(ui) {
+    if (!state.off) return;
+    state.off = false;
+    state.offStart = -1;
+    ui.face.classList.remove("v2d-off");
+    boot(ui);
+  }
+
+  // -- start --
+  async function start() {
+    await waitFor(() => Spicetify.Player && Spicetify.Platform && Spicetify.Platform.History && Spicetify.getAudioData,
+      "Spicetify.Player/Platform.History/getAudioData");
+    await waitFor(() => (Spicetify.Player.getProgress(), true), "Spicetify.Player.getProgress() to stop throwing");
+    const bar = await waitFor(() => document.querySelector(".Root__now-playing-bar"), ".Root__now-playing-bar");
+    const ui = buildFace();
+    mount(ui, bar);
+    bindControls(ui);
+    state.uri = Spicetify.Player.data && Spicetify.Player.data.item ? Spicetify.Player.data.item.uri : null;
+    loadAnalysis(ui);
+    Spicetify.Player.addEventListener("songchange", () => refresh(ui));
+    Spicetify.Player.addEventListener("onplaypause", () => {
+      refresh(ui);
+      if (state.off && Spicetify.Player.isPlaying()) powerOn(ui);
+      kick(ui);
+    });
+    window.addEventListener("resize", () => {
+      sizeCanvas(ui);
+      kick(ui);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) kick(ui);
+    });
+    setInterval(() => {
+      if (!document.hidden) refresh(ui);
+    }, 250);
+    boot(ui);
+  }
+
+  start().catch((err) => {
+    root.dataset.v2d = "error";
+    root.dataset.v2dError = String((err && err.message) || err);
+    console.error("vfd2din: start failed", err);
+  });
+})();
