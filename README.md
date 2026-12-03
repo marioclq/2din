@@ -25,7 +25,7 @@ las extensiones `pioneerVFDClaude.js` y `pioneerVFDLite.js` para que no se monte
 |---|---|
 | `Themes\VFD2DIN\user.css` | Estética global y carátula (≤ 40 KB) |
 | `Themes\VFD2DIN\color.ini` | Paleta `[VFD2DIN]` |
-| `Extensions\vfd2din.js` | Carátula, lógica y canvas (≤ 30 KB); lógica pura exportada para Node |
+| `Extensions\vfd2din.js` | Carátula, lógica y canvas (≤ 36 KB); lógica pura exportada para Node |
 | `tests\logic.test.js` | Pruebas de la lógica pura (`node --test tests\logic.test.js`) |
 | `scripts\install.ps1`, `scripts\uninstall.ps1` | Instalar y restaurar (reinician Spotify) |
 | `scripts\cdp.js` | Cliente de depuración: `eval`, `shot`, `perf`, `logs`, `reset` |
@@ -39,20 +39,24 @@ Todas con función real; son `button` con `aria-label` y `data-testid="v2d-<id>"
 
 | Tecla | Acción | Indicador |
 |---|---|---|
-| DSPL | Alterna brillo normal / atenuado de la pantalla | — |
-| tecla 1 (▬) | `toggleRepeat` | caja REP encendida; `RPT1` si repeat = 2; LED verde de la tecla |
-| tecla 2 (▬) | `toggleShuffle` | caja SHUF + LED |
-| tecla 3 (▬) | `toggleHeart` | caja LIKE + LED |
-| SA | Espectro encendido/apagado (apagado: solo segmentos fantasma; ahorra CPU) | — |
-| OPEN | Abre o cierra la cola (pulsa el botón nativo de cola; error visible en consola si falta) | — |
-| ANGLE | Inclina la pantalla (transform `perspective rotateX`), como el ángulo del equipo | estado `aria-pressed` |
-| OFF | Pausa + animación de apagado; la pantalla queda en reposo con un reloj HH:MM tenue. Cualquier reproducción vuelve a encender | — |
-| SOURCE | Navega al contexto que suena (`playlist`, `album`, `artist`, `collection/tracks`); sin contexto navegable → mensaje `NO SRC` 1,5 s | — |
-| MODE | Rota la fila de matriz: TÍTULO → ARTISTA → ÁLBUM | etiqueta en pantalla |
-| TI | Alterna tiempo transcurrido / restante | `-` delante del tiempo restante |
-| rodillo | Rueda o arrastre vertical = volumen (paso 0,05); clic = `togglePlay`; flechas ↑↓ con foco | rayas que se desplazan al girar |
-| SOUND | `toggleMute`; al quitar el silencio restaura el volumen anterior | `MUTE` en el centro del arco |
-| SEEK − / + | `back` / `next` | — |
+| DIM | Alterna brillo normal / atenuado de la pantalla | LED + `aria-pressed` |
+| REPEAT | `toggleRepeat` | caja REP encendida; `RPT1` si repeat = 2; LED verde de la tecla |
+| SHUFFLE | `toggleShuffle` | caja SHUF + LED |
+| LIKE | `toggleHeart` | caja LIKE + LED |
+| SPECTRUM | Espectro encendido/apagado (apagado: solo segmentos fantasma; ahorra CPU) | LED |
+| QUEUE | Abre o cierra la cola (pulsa el botón nativo de cola; error visible en consola si falta) | — |
+| ANGLE | Inclina la pantalla (transform `perspective rotateX`), como el ángulo del equipo | LED |
+| POWER | Pausa + animación de apagado; la pantalla queda en reposo con un reloj HH:MM tenue. Cualquier reproducción vuelve a encender | — |
+| GO TO SOURCE | Navega al contexto que suena (`playlist`, `album`, `artist`, `collection/tracks`); sin contexto navegable → mensaje `NO SRC` 1,5 s | — |
+| TEXT | Rota la fila de matriz: TÍTULO → ARTISTA → ÁLBUM | etiqueta en pantalla |
+| TIME | Alterna tiempo transcurrido / restante | `-` delante del tiempo restante |
+| ⏮ anterior / ⏭ siguiente | `back` / `next` | — |
+| ⏯ reproducir / pausar | `togglePlay` | la tecla se ilumina (pictograma pausa) mientras suena |
+| rodillo (centro) | Rueda o arrastre vertical = volumen (paso 0,05); clic = `togglePlay`; flechas ↑↓ con foco | rayas que se desplazan al girar |
+| silencio (ATT) | `toggleMute`; se quita al pulsar otra vez (restaura el volumen anterior) o al mover el volumen | `MUTE` en el centro del arco |
+| barra de posición | Clic o arrastre = `seek` a esa posición; flechas ±5 s, Inicio = 0 con foco | relleno amarillo + tiempo restante a la derecha |
+
+Todas las teclas y la barra tienen tooltip (`title`) en español.
 
 ## Tamaño
 
@@ -62,7 +66,7 @@ Toda la carátula escala con una sola variable en `Themes\VFD2DIN\user.css`:
 --v2d-s: 1.45; /* faceplate scale; 1 = original size */
 ```
 
-Con `1.45` la franja mide unos 250 px de alto, las etiquetas 13 px, el título 20 px, el tiempo 49 px y las teclas 29 px
+Con `1.45` la franja mide unos 281 px de alto, las etiquetas 13 px, el título 20 px, el tiempo 49 px y las teclas 29 px
 (objetivo táctil ≥ 24 px). Medido sin desbordes a 1200, 1536 y 2306 px CSS de ancho de ventana; por debajo de unos
 1000 px CSS conviene bajar el valor. Tras cambiarlo: `.\scripts\dev-sync.ps1` (instalación con `-DebugPort`) o
 `.\scripts\install.ps1`.

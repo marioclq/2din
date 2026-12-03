@@ -41,7 +41,7 @@ Proyecto nuevo `VFD\2din\`, hermano de `claude\`. Prefijo de clases, ids y `data
 |---|---|
 | `Themes\VFD2DIN\color.ini` | Paleta `[VFD2DIN]` |
 | `Themes\VFD2DIN\user.css` | Estética global + carátula; ≤ 40 KB |
-| `Extensions\vfd2din.js` | Carátula, lógica, canvas; ≤ 30 KB; lógica pura exportada para Node |
+| `Extensions\vfd2din.js` | Carátula, lógica, canvas; ≤ 36 KB; lógica pura exportada para Node |
 | `tests\logic.test.js` | `node --test` sobre la lógica pura |
 | `scripts\install.ps1`, `uninstall.ps1`, `dev-sync.ps1`, `measure.ps1`, `cdp.js`, `crop.ps1` | Adaptados de `claude\scripts\` |
 | `README.md`, `CLAUDE.md`, `LICENSE-NOTICE.md` | Documentación del proyecto |
@@ -63,18 +63,18 @@ Los scripts se **copian y adaptan** (no se extraen a común: tocaría proyectos 
 
 ## La franja (carátula)
 
-Altura `--v2d-h: 172px`, ancho completo. Reemplaza visualmente el contenido de `.Root__now-playing-bar`; el reproductor
+Altura `--v2d-h: 194px`, ancho completo. Reemplaza visualmente el contenido de `.Root__now-playing-bar`; el reproductor
 nativo queda vivo con `opacity:0; pointer-events:none` (las extensiones de letras se enganchan ahí).
 
 ```
 +--------------------------------------------------------------------------------------------------+
-|[DSPL] +--------------------------------------------------------------------------------+ [OPEN] |
+|[DIM ] +--------------------------------------------------------------------------------+ [QUEUE]|
 |[ ▬ ]  | [REP ]  PL  TRACK 11  TITLE DOT-MATRIX ROW ............        |  ◠ LOUD -9    | [ANGLE]|
-|[ ▬ ]  | [SHUF]                       3.42                              |  ◠ BEAT  2    | [ OFF ]|
+|[ ▬ ]  | [SHUF]                       3.42                              |  ◠ BEAT  2    | [POWER]|
 |[ ▬ ]  | [LIKE]        .-''''''''''''-.  (arco: 12 notas x 7 anillos)  |  ◠ BAR 104    |        |
-|[ SA ] |  POSITION    (   VOL 80     )  anillo exterior = progreso     |               |        |
+|[SPECT]|  POSITION    (   VOL 80     )  anillo exterior = progreso     |               |        |
 |       +--------------------------------------------------------------------------------+        |
-| [SOURCE] [MODE]   [TI]   [=== rodillo ===]   [SOUND]          [ - SEEK/AMS + ]                  |
+| [GO TO SOURCE][TEXT][TIME]   [⏮][⏯][=== rodillo ===][⏭][ATT]                                    |
 +--------------------------------------------------------------------------------------------------+
 ```
 
@@ -82,20 +82,26 @@ nativo queda vivo con `opacity:0; pointer-events:none` (las extensiones de letra
 
 | Tecla | Acción | Indicador |
 |---|---|---|
-| DSPL | Alterna brillo normal / atenuado de la pantalla | — |
-| tecla 1 (▬) | `toggleRepeat` | caja REP encendida; `RPT1` si repeat = 2; LED verde de la tecla |
-| tecla 2 (▬) | `toggleShuffle` | caja SHUF + LED |
-| tecla 3 (▬) | `toggleHeart` | caja LIKE + LED |
-| SA | Espectro encendido/apagado (apagado: solo segmentos fantasma; ahorra CPU) | — |
-| OPEN | Alterna la cola (pulsa el botón nativo de cola; error visible en consola si falta) | — |
-| ANGLE | Inclina la pantalla (transform `perspective rotateX`), como el ángulo del equipo | estado `aria-pressed` |
-| OFF | Pausa + animación de apagado; la pantalla queda en reposo con un reloj HH:MM tenue. Cualquier reproducción vuelve a encender | — |
-| SOURCE | Navega al contexto que suena (`playlist`, `album`, `artist`, `collection/tracks`); sin contexto navegable → mensaje `NO SRC` 1,5 s | — |
-| MODE | Rota la fila de matriz: TÍTULO → ARTISTA → ÁLBUM | etiqueta en pantalla |
-| TI | Alterna tiempo transcurrido / restante | `-` delante del tiempo restante |
-| rodillo | Rueda o arrastre vertical = volumen (paso 0,05); clic = `togglePlay`; flechas ↑↓ con foco | rayas que se desplazan al girar |
-| SOUND | `toggleMute`; al quitar el silencio restaura el volumen anterior | `MUTE` en el centro del arco |
-| SEEK − / + | `back` / `next` | — |
+| DIM | Alterna brillo normal / atenuado de la pantalla | LED + `aria-pressed` |
+| REPEAT | `toggleRepeat` | caja REP encendida; `RPT1` si repeat = 2; LED verde de la tecla |
+| SHUFFLE | `toggleShuffle` | caja SHUF + LED |
+| LIKE | `toggleHeart` | caja LIKE + LED |
+| SPECTRUM | Espectro encendido/apagado (apagado: solo segmentos fantasma; ahorra CPU) | LED |
+| QUEUE | Abre o cierra la cola (pulsa el botón nativo de cola; error visible en consola si falta) | — |
+| ANGLE | Inclina la pantalla (transform `perspective rotateX`), como el ángulo del equipo | LED |
+| POWER | Pausa + animación de apagado; la pantalla queda en reposo con un reloj HH:MM tenue. Cualquier reproducción vuelve a encender | — |
+| GO TO SOURCE | Navega al contexto que suena (`playlist`, `album`, `artist`, `collection/tracks`); sin contexto navegable → mensaje `NO SRC` 1,5 s | — |
+| TEXT | Rota la fila de matriz: TÍTULO → ARTISTA → ÁLBUM | etiqueta en pantalla |
+| TIME | Alterna tiempo transcurrido / restante | `-` delante del tiempo restante |
+| ⏮ anterior / ⏭ siguiente | `back` / `next` | — |
+| ⏯ reproducir / pausar | `togglePlay` | la tecla se ilumina (pictograma pausa) mientras suena |
+| rodillo (centro) | Rueda o arrastre vertical = volumen (paso 0,05); clic = `togglePlay`; flechas ↑↓ con foco | rayas que se desplazan al girar |
+| silencio (ATT) | `toggleMute`; se quita al pulsar otra vez (restaura el volumen anterior) o al mover el volumen | `MUTE` en el centro del arco |
+| barra de posición | Clic o arrastre = `seek` a esa posición; flechas ±5 s, Inicio = 0 con foco | relleno amarillo + tiempo restante a la derecha |
+
+Todas las teclas y la barra tienen tooltip (`title`) en español.
+
+Rediseño 2026-12-02: transporte central con pictogramas, barra de posición, teclas rotuladas (aprobado por el usuario).
 
 ### Pantalla
 
@@ -103,7 +109,7 @@ nativo queda vivo con `opacity:0; pointer-events:none` (las extensiones de letra
   POSITION fijo (dos asientos, amarillo). El pictograma es parte de la pantalla, no un control.
 - **Fila superior**: etiqueta de fuente de 2 letras según el tipo de contexto (`PL` playlist, `AL` album, `AR` artist,
   `LK` collection/canciones guardadas, `PC` show/episode, `LO` pista local, `--` otro), `TRACK n` (`itemIndex+1`;
-  `--` si no hay), y la fila de matriz de puntos con el texto del modo MODE; desplazamiento por pasos si no cabe.
+  `--` si no hay), y la fila de matriz de puntos con el texto elegido con la tecla TEXT; desplazamiento por pasos si no cabe.
 - **Tiempo grande** `m.ss` (estilo del equipo `3 0.13` → `3.42`), cian con resplandor.
 - **Arco** (canvas, semicírculo): 12 sectores = 12 clases de nota (C a B, rótulos diminutos opcionales), 7 anillos por
   sector. Nivel del sector = `pitch * gain`, con `gain = clamp((loudness_max + 60)/60)` (fórmula del tema anterior,
@@ -125,11 +131,11 @@ Todas por pasos (`steps()`), como un VFD real. Continuas solo en `opacity`/`tran
 
 | Evento | Secuencia | Fuente |
 |---|---|---|
-| Encendido (al montar y al volver de OFF) ~2,4 s | 0–150 ms autotest: todos los segmentos encendidos · apagado 150 ms · aparece fuente · cajas izquierdas por tandas (80 ms c/u) · `TRACK --` · tiempo `-.--` que se llena de izquierda a derecha · anillos del arco se encienden del centro hacia fuera · medidores barren 0→10→valor | Verificado en el video (cuadros 0–2,4 s a 10 fps) |
+| Encendido (al montar y al volver de POWER) ~2,4 s | 0–150 ms autotest: todos los segmentos encendidos · apagado 150 ms · aparece fuente · cajas izquierdas por tandas (80 ms c/u) · `TRACK --` · tiempo `-.--` que se llena de izquierda a derecha · anillos del arco se encienden del centro hacia fuera · medidores barren 0→10→valor | Verificado en el video (cuadros 0–2,4 s a 10 fps) |
 | Reproducción | arco y medidores saltan por anillos; picos retenidos | Verificado en el video |
 | Cambio de pista | la matriz parpadea `-- --` dos veces (2×120 ms) y el texto nuevo se escribe carácter a carácter (30 ms/car); el tiempo vuelve a `0.00`; el arco cae a 0 | Inferido (el video no lo muestra) |
 | Volumen | el centro del arco brilla 600 ms; las rayas del rodillo se desplazan | Inferido |
-| Apagado (OFF) | el arco se apaga de fuera hacia dentro, luego textos por tandas inversas; queda reloj tenue | Inferido |
+| Apagado (POWER) | el arco se apaga de fuera hacia dentro, luego textos por tandas inversas; queda reloj tenue | Inferido |
 | Tecla | hundimiento 1 px (transform) + LED | Inferido |
 
 `prefers-reduced-motion: reduce`: sin encendido/apagado animados, sin desplazamiento de texto (se recorta con elipsis),
@@ -145,7 +151,7 @@ fuente).
 
 ## Rendimiento y errores
 
-- Presupuesto: CSS ≤ 40 KB, JS ≤ 30 KB, sin `blur`/`backdrop-filter`, un canvas ≤ 30 fps que se detiene con la ventana
+- Presupuesto: CSS ≤ 40 KB, JS ≤ 36 KB, sin `blur`/`backdrop-filter`, un canvas ≤ 30 fps que se detiene con la ventana
   oculta, en pausa sin animación pendiente, o con SA apagado.
 - CPU en reproducción medida con `cdp.js perf 10` contra el tema actual del usuario; objetivo ≤ +3 puntos (meta, no
   resultado).

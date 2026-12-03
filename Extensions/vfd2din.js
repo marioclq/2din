@@ -151,11 +151,24 @@
     return Math.max(0, rings - Math.floor((elapsedMs / OFF_MS) * (rings + 1)));
   }
 
+  function seekFraction(clientX, left, width) {
+    if (![clientX, left, width].every(Number.isFinite) || !(width > 0)) {
+      throw new RangeError(`seekFraction: invalid clientX=${clientX} left=${left} width=${width}`);
+    }
+    return clamp01((clientX - left) / width);
+  }
+
+  function seekStepMs(progMs, durMs, deltaMs) {
+    const t = playbackTimes(progMs, durMs);
+    if (!t.valid || !Number.isFinite(deltaMs)) throw new RangeError(`seekStepMs: invalid progMs=${progMs} durMs=${durMs} deltaMs=${deltaMs}`);
+    return Math.min(t.durMs, Math.max(0, t.progMs + deltaMs));
+  }
+
   const api = {
     NOTES, RINGS, METER_SEGS, PROGRESS_TICKS, BOOT_MS, OFF_MS, MODES,
     clamp01, formatClock, playbackTimes, findIndexAt, loudGain, arcLevels, decay, meterSegs, loudMeter,
     barBeat, sourceLabel, contextPath, modeText, trackNumber, volumeText, progressTicks, standbyClock,
-    bootRings, offRings,
+    bootRings, offRings, seekFraction, seekStepMs,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 
@@ -173,7 +186,7 @@
     levels: new Float32Array(NOTES), peaks: new Float32Array(NOTES),
     beatPulse: 0, barPulse: 0, lastBeatIdx: -1, lastBarIdx: -1,
     sa: true, dim: false, angle: false, off: false, mode: 0, remaining: false,
-    uri: undefined, vol: null, preMuteVol: null, warnedUri: null, rollY: 0, lastTicks: -1,
+    seekDrag: false, seekHoldUntil: 0, uri: undefined, vol: null, preMuteVol: null, warnedUri: null, rollY: 0, lastTicks: -1,
     booting: false, bootStart: -1, offStart: -1, rafId: 0, lastDraw: 0, animating: false,
     timers: { type: 0, blink: 0, flash: 0, msg: 0, boot: [] },
   };
@@ -201,11 +214,34 @@
     return n;
   }
 
-  function key(id, label, aria, extra) {
+  // Constant pictogram markup for the icon keys, no external data.
+  const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  const ICON = {
+    prev: svg("M6 5h2v14H6zM20 5v14L9 12z"),
+    next: svg("M16 5h2v14h-2zM4 5v14l11-7z"),
+    play: `<span class="v2d-ic-play">${svg("M7 4v16l13-8z")}</span><span class="v2d-ic-pause">${svg("M6 4h4v16H6zM14 4h4v16h-4z")}</span>`,
+    mute: svg("M3 9v6h4l5 4V5L7 9zM16 9l5 6M21 9l-5 6"),
+  };
+
+  function key(id, label, aria, extra, tip) {
     const b = el("button", extra ? `v2d-key ${extra}` : "v2d-key", label);
     b.type = "button";
     b.setAttribute("aria-label", aria);
     b.setAttribute("data-testid", `v2d-${id}`);
+    if (tip) b.title = tip;
+    return b;
+  }
+
+  // Toggle key: LED on the left, label in its own span so no text update can remove the LED.
+  function tog(id, label, aria, tip) {
+    const b = key(id, "", aria, "v2d-key-tog", tip);
+    b.append(el("span", "v2d-led"), el("span", "v2d-key-txt", label));
+    return b;
+  }
+
+  function iconKey(id, aria, icon, tip, extra) {
+    const b = key(id, "", aria, extra, tip);
+    b.innerHTML = icon; // constant ICON markup, no external data
     return b;
   }
 
@@ -230,12 +266,11 @@
     face.setAttribute("aria-label", "VFD 2DIN player");
 
     const colL = el("div", "v2d-col v2d-col-l");
-    ui.dspl = key("dspl", "DSPL", "Dim display");
-    ui.rep = key("rep", "", "Repeat", "v2d-key-blank");
-    ui.shuf = key("shuf", "", "Shuffle", "v2d-key-blank");
-    ui.like = key("like", "", "Like", "v2d-key-blank");
-    for (const b of [ui.rep, ui.shuf, ui.like]) b.append(el("span", "v2d-led"));
-    ui.sa = key("sa", "SA", "Spectrum analyzer");
+    ui.dspl = tog("dim", "DIM", "Dim display", "Atenuar la pantalla");
+    ui.rep = tog("rep", "REPEAT", "Repeat", "Repetir: lista / una canción (RPT1)");
+    ui.shuf = tog("shuf", "SHUFFLE", "Shuffle", "Aleatorio");
+    ui.like = tog("like", "LIKE", "Like", "Me gusta");
+    ui.sa = tog("sa", "SPECTRUM", "Spectrum analyzer", "Analizador de espectro: encender / apagar");
     colL.append(ui.dspl, ui.rep, ui.shuf, ui.like, ui.sa);
 
     const screen = el("div", "v2d-screen");
@@ -263,7 +298,18 @@
     ui.canvas = el("canvas", "v2d-arc");
     ui.vol = el("div", "v2d-vol", "VOL --");
     arcWrap.append(ui.canvas, ui.vol);
-    center.append(row, ui.time, arcWrap);
+    ui.seek = el("div", "v2d-seekbar");
+    ui.seek.tabIndex = 0;
+    ui.seek.setAttribute("role", "slider");
+    ui.seek.setAttribute("aria-label", "Song position");
+    ui.seek.setAttribute("aria-valuemin", "0");
+    ui.seek.setAttribute("data-testid", "v2d-seekbar");
+    ui.seek.title = "Posición: clic o arrastra; flechas ±5 s";
+    ui.seek.append(el("span", "v2d-seekbar-fill"));
+    ui.remain = el("span", "v2d-remain", "-.--");
+    const seekRow = el("div", "v2d-seekrow");
+    seekRow.append(ui.seek, ui.remain);
+    center.append(row, ui.time, arcWrap, seekRow);
 
     const meters = el("div", "v2d-meters");
     ui.meters = {};
@@ -281,16 +327,22 @@
     screen.append(ui.glass);
 
     const colR = el("div", "v2d-col v2d-col-r");
-    ui.open = key("open", "OPEN", "Toggle queue");
-    ui.angle = key("angle", "ANGLE", "Tilt display");
-    ui.off = key("off", "OFF", "Power off");
+    ui.open = key("open", "QUEUE", "Toggle queue", null, "Abrir o cerrar la cola");
+    ui.angle = tog("angle", "ANGLE", "Tilt display", "Inclinar la pantalla");
+    ui.off = key("off", "POWER", "Power off", null, "Apagar (pausa). Reproduce para encender");
     colR.append(ui.open, ui.angle, ui.off);
 
     const bottom = el("div", "v2d-bottom");
-    ui.source = key("source", "SOURCE", "Go to playing source");
-    ui.mode = key("mode", "MODE", "Change display text");
-    ui.ti = key("ti", "TI", "Toggle remaining time");
+    const bl = el("div", "v2d-bl");
+    ui.source = key("source", "GO TO SOURCE", "Go to playing source", null, "Ir a la lista, álbum o artista que suena");
+    ui.mode = key("mode", "TEXT", "Change display text", null, "Texto: título / artista / álbum");
+    ui.ti = key("ti", "TIME", "Toggle remaining time", null, "Tiempo transcurrido / restante");
+    bl.append(ui.source, ui.mode, ui.ti);
+    const transport = el("div", "v2d-transport");
+    ui.prev = iconKey("prev", "Previous track", ICON.prev, "Anterior");
+    ui.play = iconKey("play", "Play or pause", ICON.play, "Reproducir / pausar", "v2d-play");
     ui.roller = el("div", "v2d-roller");
+    ui.roller.title = "Volumen: rueda, arrastra o flechas. Clic: reproducir / pausar";
     ui.roller.tabIndex = 0;
     ui.roller.setAttribute("role", "slider");
     ui.roller.setAttribute("aria-label", "Volume");
@@ -299,12 +351,10 @@
     ui.roller.setAttribute("data-testid", "v2d-roller");
     ui.stripes = el("span", "v2d-roller-stripes");
     ui.roller.append(ui.stripes);
-    ui.sound = key("sound", "SOUND", "Mute");
-    const seek = el("div", "v2d-seek");
-    ui.prev = key("prev", "−", "Previous track");
-    ui.next = key("next", "+", "Next track");
-    seek.append(ui.prev, el("span", "v2d-seek-lbl", "SEEK/AMS"), ui.next);
-    bottom.append(ui.source, ui.mode, ui.ti, ui.roller, ui.sound, seek);
+    ui.next = iconKey("next", "Next track", ICON.next, "Siguiente");
+    ui.sound = iconKey("sound", "Mute (ATT)", ICON.mute, "Silencio (ATT): se quita al pulsar otra vez o al mover el volumen");
+    transport.append(ui.prev, ui.play, ui.roller, ui.next, ui.sound);
+    bottom.append(bl, transport, el("div", "v2d-br"));
 
     face.append(colL, screen, colR, bottom);
     ui.face = face;
@@ -349,6 +399,13 @@
     if (!state.booting) {
       const t = playbackTimes(P.getProgress(), P.getDuration());
       if (t.valid) {
+        if (!state.seekDrag && performance.now() >= state.seekHoldUntil) {
+          ui.seek.style.setProperty("--v2d-frac", (t.progMs / t.durMs).toFixed(4));
+          ui.seek.setAttribute("aria-valuemax", String(Math.round(t.durMs / 1000)));
+          ui.seek.setAttribute("aria-valuenow", String(Math.round(t.progMs / 1000)));
+          ui.seek.setAttribute("aria-valuetext", formatClock(t.progMs));
+        }
+        setText(ui.remain, "-" + formatClock(t.durMs - t.progMs));
         setText(ui.time, state.remaining ? `-${formatClock(t.durMs - t.progMs)}` : formatClock(t.progMs));
         const ticks = progressTicks(t.progMs, t.durMs);
         if (ticks !== state.lastTicks) {
@@ -357,6 +414,8 @@
         }
       } else {
         setText(ui.time, "-.--");
+        setText(ui.remain, "-.--");
+        ui.seek.style.setProperty("--v2d-frac", "0");
         if (item && state.warnedUri !== uri) {
           state.warnedUri = uri;
           console.warn(`vfd2din: invalid progress uri=${uri} progMs=${P.getProgress()} durMs=${P.getDuration()}`);
@@ -388,6 +447,7 @@
     pressed(ui.angle, state.angle);
     pressed(ui.ti, state.remaining);
     pressed(ui.sound, muted);
+    pressed(ui.play, P.isPlaying());
     if (state.off) setText(ui.standby, standbyClock(new Date()));
   }
 
@@ -456,10 +516,14 @@
     state.timers.msg = setTimeout(() => typeText(ui, modeText(state.mode, Spicetify.Player.data && Spicetify.Player.data.item)), 1500);
   }
 
+  // Spotify reports 0 while muted; ATT resumes from the pre-mute level.
+  function currentVolume() { return Spicetify.Player.getMute() && state.preMuteVol !== null ? state.preMuteVol : Spicetify.Player.getVolume(); }
+
   function setVolume(ui, v) {
     const P = Spicetify.Player;
     const next = clamp01(v);
-    const dir = Math.sign(next - P.getVolume());
+    const dir = Math.sign(next - currentVolume());
+    if (P.getMute()) { P.toggleMute(); state.preMuteVol = null; } // moving the volume leaves ATT
     P.setVolume(next);
     state.rollY = (state.rollY + dir * 2 + 6) % 6; // stripes have a 6 px period: seamless
     ui.stripes.style.setProperty("--v2d-roll", `${state.rollY}px`);
@@ -507,11 +571,51 @@
     on(ui.sound, () => { if (!P.getMute()) { state.preMuteVol = P.getVolume(); P.toggleMute(); } else { P.toggleMute(); if (state.preMuteVol !== null) { P.setVolume(state.preMuteVol); state.preMuteVol = null; } } });
     on(ui.prev, () => P.back());
     on(ui.next, () => P.next());
+    on(ui.play, () => P.togglePlay());
+
+    let sd = null;
+    const seekAt = (e) => seekFraction(e.clientX, sd.left, sd.width);
+    ui.seek.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const dur = P.getDuration();
+      if (!(dur > 0)) throw new Error(`vfd2din: cannot seek, durMs=${dur}`);
+      const r = ui.seek.getBoundingClientRect();
+      sd = { left: r.left, width: r.width, dur };
+      ui.seek.setPointerCapture(e.pointerId);
+      state.seekDrag = true;
+      ui.seek.style.setProperty("--v2d-frac", seekAt(e).toFixed(4));
+    });
+    ui.seek.addEventListener("pointermove", (e) => {
+      if (sd) ui.seek.style.setProperty("--v2d-frac", seekAt(e).toFixed(4));
+    });
+    ui.seek.addEventListener("pointerup", (e) => {
+      if (!sd) return;
+      P.seek(Math.round(seekAt(e) * sd.dur));
+      state.seekHoldUntil = performance.now() + 800;
+      sd = null;
+      state.seekDrag = false;
+      refresh(ui);
+    });
+    ui.seek.addEventListener("pointercancel", () => {
+      sd = null;
+      state.seekDrag = false;
+    });
+    ui.seek.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 5000, ArrowUp: 5000, ArrowLeft: -5000, ArrowDown: -5000 }[e.key];
+      if (step === undefined && e.key !== "Home") return;
+      e.preventDefault();
+      const dur = P.getDuration();
+      const target = e.key === "Home" ? 0 : seekStepMs(P.getProgress(), dur, step);
+      P.seek(target);
+      ui.seek.style.setProperty("--v2d-frac", (dur > 0 ? target / dur : 0).toFixed(4));
+      state.seekHoldUntil = performance.now() + 800;
+      refresh(ui);
+    });
 
     let drag = null;
     ui.roller.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
-      drag = { y: e.clientY, v: P.getVolume(), moved: false };
+      drag = { y: e.clientY, v: currentVolume(), moved: false };
       ui.roller.setPointerCapture(e.pointerId);
     });
     ui.roller.addEventListener("pointermove", (e) => {
@@ -530,15 +634,15 @@
     });
     ui.roller.addEventListener("wheel", (e) => {
       e.preventDefault();
-      setVolume(ui, P.getVolume() + (e.deltaY < 0 ? VOL_STEP : -VOL_STEP));
+      setVolume(ui, currentVolume() + (e.deltaY < 0 ? VOL_STEP : -VOL_STEP));
     }, { passive: false });
     ui.roller.addEventListener("keydown", (e) => {
       if (e.key === "ArrowUp" || e.key === "ArrowRight") {
         e.preventDefault();
-        setVolume(ui, P.getVolume() + VOL_STEP);
+        setVolume(ui, currentVolume() + VOL_STEP);
       } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
         e.preventDefault();
-        setVolume(ui, P.getVolume() - VOL_STEP);
+        setVolume(ui, currentVolume() - VOL_STEP);
       } else if (e.key === " " || e.key === "Enter") {
         e.preventDefault();
         P.togglePlay();

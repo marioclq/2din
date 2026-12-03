@@ -151,3 +151,18 @@ test("offRings collapses from the outside in over OFF_MS", () => {
   assert.throws(() => L.offRings(-1, 7), /elapsedMs=-1/);
   assert.throws(() => L.offRings(NaN, 7), /elapsedMs=NaN/);
 });
+
+test("seekFraction maps a pointer x onto 0..1 of the bar and clamps outside it", () => {
+  assert.equal(L.seekFraction(150, 100, 200), 0.25);
+  assert.equal(L.seekFraction(50, 100, 200), 0);
+  assert.equal(L.seekFraction(400, 100, 200), 1);
+  assert.throws(() => L.seekFraction(150, 100, 0), /width=0/);
+  assert.throws(() => L.seekFraction(NaN, 100, 200), /clientX=NaN/);
+});
+
+test("seekStepMs moves by a delta inside the track and rejects invalid progress", () => {
+  assert.equal(L.seekStepMs(10000, 200000, 5000), 15000);
+  assert.equal(L.seekStepMs(2000, 200000, -5000), 0);
+  assert.equal(L.seekStepMs(198000, 200000, 5000), 200000);
+  assert.throws(() => L.seekStepMs(Date.now(), 200000, 5000), /progMs=/);
+});
