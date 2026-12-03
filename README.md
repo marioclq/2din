@@ -1,8 +1,8 @@
 # VFD 2DIN
 
 Tema de Spicetify con una extensión de un solo archivo que convierte Spotify en la pantalla VFD multicolor de un
-autorradio japonés 2DIN de 2000 con MiniDisc: una carátula plateada en la franja inferior (arco radial de notas,
-columna de modos, matriz de puntos y tres medidores) y estética VFD en todo Spotify. Sin marca: no hay logos, nombres
+autorradio japonés de 2000 con MiniDisc: una carátula de aluminio y cromo en la franja inferior (pantalla LCD negra con
+título en matriz de puntos, analizador de barras o arco, panel de estado con reloj, teclas 3D) y estética VFD en todo Spotify. Sin marca: no hay logos, nombres
 ni arte de ningún fabricante. Ver `LICENSE-NOTICE.md`.
 
 ## Instalar / quitar
@@ -25,7 +25,7 @@ las extensiones `pioneerVFDClaude.js` y `pioneerVFDLite.js` para que no se monte
 |---|---|
 | `Themes\VFD2DIN\user.css` | Estética global y carátula (≤ 40 KB) |
 | `Themes\VFD2DIN\color.ini` | Paleta `[VFD2DIN]` |
-| `Extensions\vfd2din.js` | Carátula, lógica y canvas (≤ 36 KB); lógica pura exportada para Node |
+| `Extensions\vfd2din.js` | Carátula, lógica y canvas (≤ 40 KB); lógica pura exportada para Node |
 | `tests\logic.test.js` | Pruebas de la lógica pura (`node --test tests\logic.test.js`) |
 | `scripts\install.ps1`, `scripts\uninstall.ps1` | Instalar y restaurar (reinician Spotify) |
 | `scripts\cdp.js` | Cliente de depuración: `eval`, `shot`, `perf`, `logs`, `reset` |
@@ -33,29 +33,33 @@ las extensiones `pioneerVFDClaude.js` y `pioneerVFDLite.js` para que no se monte
 | `scripts\crop.ps1` | Recorta una captura PNG |
 | `scripts\measure.ps1` | Tamaños y reglas costosas; sale con 1 si se rompe un presupuesto |
 
-## Teclas
+## Carátula y teclas
 
-Todas con función real; son `button` con `aria-label` y `data-testid="v2d-<id>"`.
+Panel izquierdo (DIM, LIKE, ANGLE, POWER), pantalla (título y tiempo | analizador | estado y reloj) y fila de teclas
+inferior: ⏏ ⏮ ⏯ ⏭ RPT RDM, rodillo de volumen (VOL), EQ, ATT, SRC. Todas con función real; son `button` con
+`aria-label` y `data-testid="v2d-<id>"`.
 
 | Tecla | Acción | Indicador |
 |---|---|---|
 | DIM | Alterna brillo normal / atenuado de la pantalla | LED + `aria-pressed` |
-| REPEAT | `toggleRepeat` | caja REP encendida; `RPT1` si repeat = 2; LED verde de la tecla |
-| SHUFFLE | `toggleShuffle` | caja SHUF + LED |
-| LIKE | `toggleHeart` | caja LIKE + LED |
-| SPECTRUM | Espectro encendido/apagado (apagado: solo segmentos fantasma; ahorra CPU) | LED |
-| QUEUE | Abre o cierra la cola (pulsa el botón nativo de cola; error visible en consola si falta) | — |
-| ANGLE | Inclina la pantalla (transform `perspective rotateX`), como el ángulo del equipo | LED |
+| LIKE | `toggleHeart` | LED |
+| ANGLE | Inclina la pantalla (transform `perspective rotateX`) | LED |
 | POWER | Pausa + animación de apagado; la pantalla queda en reposo con un reloj HH:MM tenue. Cualquier reproducción vuelve a encender | — |
-| GO TO SOURCE | Navega al contexto que suena (`playlist`, `album`, `artist`, `collection/tracks`); sin contexto navegable → mensaje `NO SRC` 1,5 s | — |
-| TEXT | Rota la fila de matriz: TÍTULO → ARTISTA → ÁLBUM | etiqueta en pantalla |
-| TIME | Alterna tiempo transcurrido / restante | `-` delante del tiempo restante |
+| ⏏ | Abre o cierra la cola (pulsa el botón nativo de cola; error visible en consola si falta) | — |
 | ⏮ anterior / ⏭ siguiente | `back` / `next` | — |
-| ⏯ reproducir / pausar | `togglePlay` | la tecla se ilumina (pictograma pausa) mientras suena |
-| rodillo (centro) | Rueda o arrastre vertical = volumen (paso 0,05); clic = `togglePlay`; flechas ↑↓ con foco | rayas que se desplazan al girar |
-| silencio (ATT) | `toggleMute`; se quita al pulsar otra vez (restaura el volumen anterior) o al mover el volumen | `MUTE` en el centro del arco |
-| barra de posición | Clic o arrastre = `seek` a esa posición; flechas ±5 s, Inicio = 0 con foco | relleno amarillo + tiempo restante a la derecha |
+| ⏯ reproducir / pausar | `togglePlay` | tira azul sobre la tecla mientras suena; pictograma pausa |
+| RPT | `toggleRepeat` | indicador `RPT` rojo en el panel de estado; `RPT1` si repeat = 2; LED |
+| RDM | `toggleShuffle` | indicador `RDM` rojo + LED |
+| rodillo VOL | Rueda o arrastre vertical = volumen (paso 0,05); clic = `togglePlay`; flechas ↑↓ con foco | rayas que se desplazan; `VOL nn` o `MUTE` en el panel de estado |
+| EQ | Cicla el analizador BARRAS → ARCO → APAGADO; se recuerda (`localStorage` clave `v2d-spec`) | texto ámbar si no está apagado; caja `BARS`/`ARC`/`OFF` en el panel |
+| ATT | `toggleMute`; se quita al pulsar otra vez (restaura el volumen anterior) o al mover el volumen | LED rojo |
+| SRC | Navega al contexto que suena (`playlist`, `album`, `artist`, `collection/tracks`); sin contexto navegable → mensaje `NO SRC` 1,5 s | — |
+| clic en el título | Rota el texto: TÍTULO → ARTISTA → ÁLBUM | etiqueta bajo la barra |
+| clic en el tiempo | Alterna transcurrido / restante (`0.01 / 3.45` o `-3.44 / 3.45`) | `-` delante del restante |
+| barra de posición | Clic o arrastre = `seek`; flechas ±5 s, Inicio = 0 con foco | relleno amarillo |
 
+El panel de estado muestra además 5 barras de nivel (volumen de la canción, `loudness_max`) y un reloj HH:MM cuyo
+separador parpadea al ritmo de cada beat mientras suena con análisis (si no, parpadeo de 1 s).
 Todas las teclas y la barra tienen tooltip (`title`) en español.
 
 ## Tamaño
@@ -66,21 +70,21 @@ Toda la carátula escala con una sola variable en `Themes\VFD2DIN\user.css`:
 --v2d-s: 1.45; /* faceplate scale; 1 = original size */
 ```
 
-Con `1.45` la franja mide unos 281 px de alto, las etiquetas 13 px, el título 20 px, el tiempo 49 px y las teclas 29 px
-(objetivo táctil ≥ 24 px). Medido sin desbordes a 1200, 1536 y 2306 px CSS de ancho de ventana; por debajo de unos
+Con `1.45` la franja mide unos 255 px de alto (`--v2d-h` = 176 × escala), el título 35 px, el reloj 49 px y las
+teclas 40 px o más (objetivo táctil ≥ 24 px). No se ha vuelto a medir tras el rediseño 1DIN. Medido sin desbordes a 1200, 1536 y 2306 px CSS de ancho de ventana; por debajo de unos
 1000 px CSS conviene bajar el valor. Tras cambiarlo: `.\scripts\dev-sync.ps1` (instalación con `-DebugPort`) o
 `.\scripts\install.ps1`.
 
 ## Decisiones de diseño
 
-- **Solo datos reales.** El arco, los medidores y el tiempo salen de `Spicetify.getAudioData(uri)` y del reproductor.
+- **Solo datos reales.** El analizador, el nivel y el tiempo salen de `Spicetify.getAudioData(uri)` y del reproductor.
   No se inventa nada: sin datos (pista local, podcast, error) la pantalla muestra `NO DATA`, `-.--` o `--`, y se
   registra un `console.error` con la URI y el error.
-- **LOUD / BEAT / BAR.** `LOUD` es el `loudness_max` del segmento actual (−60…0 dB, número entero en dB). `BEAT` es un
-  pulso que salta al empezar cada beat y decae; el número es el beat dentro del compás. `BAR` pulsa en cada compás; el
-  número es el índice de compás (base 1).
-- **El arco son 12 notas, no Hz.** `pitches` es un cromagrama (12 clases de nota, C a B), no bandas de frecuencia. Cada
-  sector es una clase de nota y el nivel es `pitch * gain`. El anillo exterior de 48 marcas es el progreso de la pista.
+- **Nivel y reloj.** Las 5 barras de nivel salen del `loudness_max` del segmento actual (−60…0 dB → 0…10 → 0…5). El
+  separador del reloj conmuta con la paridad del índice de beat.
+- **Barras y arco son 12 notas, no Hz.** `pitches` es un cromagrama (12 clases de nota, C a B), no bandas de frecuencia.
+  Las barras dibujan cada nota en 2 columnas con 12 segmentos (cian, ámbar, rojo); el arco son 7 anillos por sector y un
+  anillo exterior de 48 marcas con el progreso. El nivel es `pitch * gain`.
 - **Movimiento barato.** Lo continuo solo toca `opacity` y `transform`; un solo canvas a ≤ 30 fps. Sin `blur` ni
   `backdrop-filter`.
 - **Fuente:** `Consolas` (viene con Windows). No se incluyen archivos de fuente.

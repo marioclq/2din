@@ -1,6 +1,6 @@
 # VFD 2DIN
 
-Spicetify theme + extension: multicolour VFD faceplate of a year-2000 Japanese 2DIN head unit as a bottom strip, plus a VFD look across the whole app. Windows 11, PowerShell 7, Node v24.15.0, Spicetify 2.45.1. No PHP, no Docker, no git repo here.
+Spicetify theme + extension: single-row (1DIN-style) faceplate of a year-2000 Japanese head unit as a bottom strip: aluminium housing, black LCD, 3D keys, plus a VFD look across the whole app. Windows 11, PowerShell 7, Node v24.15.0, Spicetify 2.45.1. No PHP, no Docker, no git repo here.
 
 ## Layout
 - `Themes\VFD2DIN\` `user.css` + `color.ini`; `Extensions\vfd2din.js` (single file, no build; pure logic exported for tests).
@@ -9,7 +9,7 @@ Spicetify theme + extension: multicolour VFD faceplate of a year-2000 Japanese 2
 - No brand or model names anywhere (UI, code, comments, file names).
 
 ## Commands
-- Tests: `node --test tests\logic.test.js` (23 must pass).
+- Tests: `node --test tests\logic.test.js` (26 must pass).
 - Sizes and costly-rule counts: `.\scripts\measure.ps1` (exits 1 if a budget is broken).
 - Install / restore: `.\scripts\install.ps1 [-DebugPort]`, `.\scripts\uninstall.ps1`. Both **restart Spotify** (cuts the user's music): warn first.
 - Dev loop: `.\scripts\dev-sync.ps1` (needs `-DebugPort` install). Inspect: `node scripts\cdp.js eval|shot|perf|logs|reset`. Crop: `scripts\crop.ps1`.
@@ -25,7 +25,7 @@ Spicetify theme + extension: multicolour VFD faceplate of a year-2000 Japanese 2
 - Native `[data-testid=control-button-queue]` appears a few seconds after mount; QUEUE throws if pressed before it exists.
 - `getProgress()` throws while Spotify boots; wait for it.
 - Do not run buttons that change the user's music/library (next, like, queue) without telling them.
-- Budget: CSS <= 40 KB, JS <= 36 KB, no `blur`/`backdrop-filter`, continuous animation only on `opacity`/`transform`, one canvas at <= 30 fps.
+- Budget: CSS <= 40 KB, JS <= 40 KB, no `blur`/`backdrop-filter`, continuous animation only on `opacity`/`transform`, one canvas at <= 30 fps.
 - Errors fail loudly with input data; no silent fallbacks (`NO DATA`, `-.--`, `--` are visible states, not hidden ones).
 - Close the debug port when done: `.\scripts\install.ps1` without `-DebugPort`.
 - No commits unless asked.

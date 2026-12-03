@@ -166,3 +166,23 @@ test("seekStepMs moves by a delta inside the track and rejects invalid progress"
   assert.equal(L.seekStepMs(198000, 200000, 5000), 200000);
   assert.throws(() => L.seekStepMs(Date.now(), 200000, 5000), /progMs=/);
 });
+
+test("nextSpecMode cycles BARS -> ARC -> OFF -> BARS and rejects unknown modes", () => {
+  assert.equal(L.nextSpecMode("BARS"), "ARC");
+  assert.equal(L.nextSpecMode("ARC"), "OFF");
+  assert.equal(L.nextSpecMode("OFF"), "BARS");
+  assert.throws(() => L.nextSpecMode("FLAT"), /mode=FLAT/);
+});
+
+test("levelBars maps the 0..10 loudness segments onto 5 level bars", () => {
+  assert.equal(L.levelBars(0), 0);
+  assert.equal(L.levelBars(5), 3);
+  assert.equal(L.levelBars(10), 5);
+  assert.throws(() => L.levelBars(11), /segs10=11/);
+});
+
+test("timePair shows elapsed or remaining over the total, and a visible placeholder when invalid", () => {
+  assert.equal(L.timePair(1000, 225000, false), "0.01 / 3.45");
+  assert.equal(L.timePair(1000, 225000, true), "-3.44 / 3.45");
+  assert.equal(L.timePair(Date.now(), 225000, false), "-.-- / -.--");
+});

@@ -78,7 +78,7 @@ nativo queda vivo con `opacity:0; pointer-events:none` (las extensiones de letra
 +--------------------------------------------------------------------------------------------------+
 ```
 
-### Teclas (todas con función real; `button` con `aria-label` y `data-testid="v2d-<id>"`)
+### Teclas (SUPERADO por el rediseño 1DIN 2026-12-02, ver el final; todas con función real; `button` con `aria-label` y `data-testid="v2d-<id>"`)
 
 | Tecla | Acción | Indicador |
 |---|---|---|
@@ -103,7 +103,7 @@ Todas las teclas y la barra tienen tooltip (`title`) en español.
 
 Rediseño 2026-12-02: transporte central con pictogramas, barra de posición, teclas rotuladas (aprobado por el usuario).
 
-### Pantalla
+### Pantalla (SUPERADA por el rediseño 1DIN 2026-12-02)
 
 - **Columna izquierda**: cajas REP / SHUF / LIKE alineadas con las teclas 1–3 (así está el equipo), más un pictograma
   POSITION fijo (dos asientos, amarillo). El pictograma es parte de la pantalla, no un control.
@@ -151,7 +151,7 @@ fuente).
 
 ## Rendimiento y errores
 
-- Presupuesto: CSS ≤ 40 KB, JS ≤ 36 KB, sin `blur`/`backdrop-filter`, un canvas ≤ 30 fps que se detiene con la ventana
+- Presupuesto: CSS ≤ 40 KB, JS ≤ 40 KB, sin `blur`/`backdrop-filter`, un canvas ≤ 30 fps que se detiene con la ventana
   oculta, en pausa sin animación pendiente, o con SA apagado.
 - CPU en reproducción medida con `cdp.js perf 10` contra el tema actual del usuario; objetivo ≤ +3 puntos (meta, no
   resultado).
@@ -172,3 +172,22 @@ extensiones, flags; desactiva sin borrar `pioneerVFDClaude.js` y `pioneerVFDLite
 - En vivo por CDP: montaje (`dataset.v2d = "mounted"`), cada tecla cambia el estado esperado (las que alteran la
   música se avisan al usuario), capturas a ventana completa, `perf`, logs sin errores, una página de playlist para los
   selectores `main-trackList-*`.
+
+## Rediseño 1DIN 2026-12-02
+
+Aprobado por el usuario a partir de una imagen de referencia (sin marcas): carcasa de aluminio cepillado con borde
+cromado, pantalla LCD negra con bisel interior, teclas 3D abajo. Sustituye las tablas de teclas y la pantalla 2DIN de arriba.
+
+- **Disposición**: panel izquierdo `DISPLAY` con DIM, LIKE, ANGLE, POWER; pantalla en tres zonas separadas por divisores
+  cian (info | analizador | estado); fila inferior de teclas ⏏ ⏮ ⏯ ⏭ RPT RDM, rodillo VOL en un hueco, EQ, ATT, SRC.
+  `--v2d-h` base 176 (unos 255 px con escala 1,45).
+- **Info**: glifo de estado (▶ al sonar, ❚❚ en pausa), título en matriz de puntos (clic = rotar título/artista/álbum),
+  tiempo `0.01 / 3.45` (clic = transcurrido/restante), barra de posición (sin cambios) y etiquetas `PL`, `TRACK n`, texto.
+- **Analizador** (EQ cicla BARS → ARC → OFF, recordado en `localStorage` `v2d-spec`; un valor guardado desconocido lanza
+  un error): BARS = 12 notas x 2 columnas, 12 segmentos (filas 0-7 cian, 8-9 ámbar, 10-11 rojo) con retención de pico;
+  ARC = el arco radial anterior; OFF = solo fantasmas y el bucle de dibujo se detiene.
+- **Estado**: caja con el modo, indicadores RPT/RDM (rojos al encender), 5 barras de nivel (`levelBars` sobre
+  `loudMeter`), `VOL nn`/`MUTE` y reloj HH:MM inclinado con separador que late con cada beat.
+- **Teclas**: grafito con luz arriba y sombra abajo; ⏯ es la más ancha, con tira azul encendida solo al sonar; EQ en ámbar
+  si el analizador está activo; LED rojo en ATT si hay silencio.
+- **Presupuesto**: JS ≤ 40960 B, CSS ≤ 40960 B. Pruebas: 26.

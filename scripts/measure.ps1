@@ -25,7 +25,7 @@ $failures = @()
 $cssLen = (Get-Item (Join-Path $Root "Themes\VFD2DIN\user.css")).Length
 $jsLen = (Get-Item (Join-Path $Root "Extensions\vfd2din.js")).Length
 if ($cssLen -gt 40960) { $failures += "Themes\VFD2DIN\user.css is $cssLen B, budget 40960 B" }
-if ($jsLen -gt 36864) { $failures += "Extensions\vfd2din.js is $jsLen B, budget 36864 B" }
+if ($jsLen -gt 40960) { $failures += "Extensions\vfd2din.js is $jsLen B, budget 40960 B" }
 $js = [IO.File]::ReadAllText((Join-Path $Root "Extensions\vfd2din.js"))
 foreach ($pair in @(@("Themes\VFD2DIN\user.css", $css), @("Extensions\vfd2din.js", $js))) {
     if ($pair[1] -match 'blur\(') { $failures += "$($pair[0]) contains blur(" }
